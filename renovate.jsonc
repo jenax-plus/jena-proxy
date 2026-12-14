@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+
+  // Recommended baseline: sane defaults for grouping, rebasing, etc.
+  "extends": ["config:recommended"],
+
+  // The dependency dashboard tracks pending updates and is where major-update
+  // PRs wait for approval (see the maven rule below).
+  "dependencyDashboard": true,
+
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 5,
+  "timezone": "UTC",
+
+  // The systemd timer already paces runs (every 6h). This schedule only batches
+  // PR creation to Monday-night ticks — calmer history, updates up to a week
+  // later. Comment the schedule line (with its comma) out to let every timer
+  // tick act:
+  "schedule": ["before 6am on Monday"],
+
+  "packageRules": [
+    {
+      "description": "Group minor/patch updates into one PR",
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "minor & patch dependencies"
+    },
+    {
+      "description": "Bundle GitHub Actions version bumps into one PR",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      // Java projects: majors need a manual approval on the dependency
+      // dashboard before Renovate will open a PR for them.
+      "description": "Hold back Maven major updates until approved",
+      "matchManagers": ["maven", "maven-wrapper"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      // Only merges when CI is green AND the check is *required* — add a
+      // branch ruleset on the default branch requiring the CI build,
+      // otherwise automerge would merge even with red checks.
+      "description": "Auto-merge minor/patch updates once build passes",
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true,
+      "platformAutomerge": true
+    }
+  ]
+}

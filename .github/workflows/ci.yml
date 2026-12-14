@@ -1,0 +1,26 @@
+# Build validation for PRs (incl. Renovate dependency bumps).
+# GitHub runs this automatically on every pull_request, so update PRs
+# show green/red checks right in the PR — merged only when green.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (Maven)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      # Full validation including tests; javadoc generation is skipped (release-only concern).
+      - name: Build & test
+        run: mvn -B -Dmaven.javadoc.skip=true clean install
