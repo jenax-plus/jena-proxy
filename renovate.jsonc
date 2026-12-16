@@ -22,6 +22,15 @@
 
   "packageRules": [
     {
+      // JDK stays at Jena's minimum required version (currently 21). Renovate
+      // still watches for newer ones and lists them on the dependency
+      // dashboard, but opens no PR until one is approved there — bump ci.yml
+      // manually when a future Jena release raises its floor.
+      "description": "Hold back java-jdk updates for manual approval",
+      "matchPackageNames": ["java-jdk"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "Group minor/patch updates into one PR",
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "minor & patch dependencies"
