@@ -6,7 +6,9 @@
 
   // The dependency dashboard tracks pending updates and is where major-update
   // PRs wait for approval (see the maven rule below).
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
 
   "labels": ["dependencies"],
   "prConcurrentLimit": 5,
