@@ -25,7 +25,9 @@ import org.aksw.jena.rdflink.dataset.DatasetGraphOverRDFLink;
 import org.aksw.jena.rdflink.dataset.QueryEngineFactoryDatasetGraphOverRDFLink;
 import org.aksw.jena.rdflink.dataset.QueryEngineFactoryProxyGraphs;
 import org.aksw.jena.rdflink.dataset.assembler.DatasetAssemblerHTTP;
+import org.aksw.jena.rdflink.dataset.assembler.DatasetAssemblerLocalLink;
 import org.aksw.jena.rdflink.dataset.assembler.DatasetAssemblerProxy;
+import org.aksw.jena.rdflink.dataset.assembler.GraphViewProfiledAssembler;
 import org.apache.jena.sparql.engine.QueryEngineRegistry;
 import org.apache.jena.sparql.modify.UpdateEngineRegistry;
 import org.apache.jena.sys.JenaSubsystemLifecycle;
@@ -43,6 +45,8 @@ public class JenaPluginDatasetGraphOverRDFLink implements JenaSubsystemLifecycle
     public void start() {
         DatasetAssemblerHTTP.init();
         DatasetAssemblerProxy.init();
+        GraphViewProfiledAssembler.init();
+        DatasetAssemblerLocalLink.init();
 
         QueryEngineRegistry queryReg = QueryEngineRegistry.get();
         init(queryReg);

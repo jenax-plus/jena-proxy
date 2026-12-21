@@ -112,6 +112,22 @@ default graph using a SPARQL `FROM` clause. A view without `ja:graphName` uses
 the endpoint's default graph. This works with both `RDFLinkDataset` and
 `RDFLinkHTTP`; HTTP-specific dataset parameters are not required.
 
+`dsg:GraphViewProfiled` behaves like `ja:ViewGraph`, except that a view can
+additionally declare profile expressions describing what the remote supplies:
+
+```turtle
+<#dbpediaView> a dsg:GraphViewProfiled ;
+    ja:dataset <#dbpedia> ;
+    ja:graphName <http://dbpedia.org> ;
+    dsg:profile "strstarts(str(?s), 'http://dbpedia.org/')" .
+```
+
+Each `dsg:profile` string (the property is multi-valued) is parsed as a SPARQL
+filter expression at assembly time, so syntax errors surface while assembling
+the configuration rather than during query execution. The parsed expressions
+ride on the assembled graph view and are reserved for upcoming query-planning
+optimizations; they do not change current query behavior or results.
+
 This complete Fuseki configuration combines Wikidata, DBpedia and the Deutsche
 Nationalbibliothek (DNB), exposing one SPARQL query endpoint at
 `http://localhost:3030/federation/sparql`. Put jena-proxy on Fuseki's classpath

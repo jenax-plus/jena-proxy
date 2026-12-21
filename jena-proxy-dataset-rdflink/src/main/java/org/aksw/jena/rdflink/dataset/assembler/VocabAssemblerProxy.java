@@ -44,5 +44,14 @@ public final class VocabAssemblerProxy {
     /** Eliminate cross-graph triple duplicates; defaults to true. */
     public static final Property pUdgDeduplicate = Vocab.property(NS, "udgDeduplicate");
 
+    /** Graph view carrying declared profile expressions beside the standard {@code ja:ViewGraph}. */
+    public static final Resource tGraphViewProfiled = Vocab.type(NS, "GraphViewProfiled");
+
+    /** A profile expression string on a {@link #tGraphViewProfiled}; multi-valued, parsed at assembly time. */
+    public static final Property pProfile = Vocab.property(NS, "profile");
+
+    /** A federation source whose RDFLink terminates in-process on another assembled dataset ({@code ja:dataset} required). */
+    public static final Resource tDatasetLocalLink = Vocab.type(NS, "DatasetLocalLink");
+
     private VocabAssemblerProxy() {}
 }
