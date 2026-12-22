@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<artifactId>jena-proxy-transform</artifactId>
+	<name>Jena Proxy - Transform Wrappers for RDFLink Connections</name>
+	<packaging>jar</packaging>
+
+	<!--
+		Query/update transform wrappers over RDFLink connections (copied from
+		jenax-arq-connection-core). Upstream helper classes were made self-contained
+		(see COPY_SOURCES.md), so compile dependencies are Jena + this project only.
+	-->
+	<parent>
+		<groupId>org.aksw.jena.proxy</groupId>
+		<artifactId>jena-proxy-parent</artifactId>
+		<version>0.8.8-SNAPSHOT</version>
+	</parent>
+
+	<dependencies>
+		<!-- This project -->
+		<dependency>
+			<groupId>org.aksw.jena.proxy</groupId>
+			<artifactId>jena-proxy-dataset-rdflink</artifactId>
+		</dependency>
+
+		<!-- Jena (versions managed by parent) -->
+		<dependency>
+			<groupId>org.apache.jena</groupId>
+			<artifactId>jena-arq</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.jena</groupId>
+			<artifactId>jena-rdfconnection</artifactId>
+		</dependency>
+
+		<!-- Unit Testing -->
+		<dependency>
+			<groupId>org.apache.jena</groupId>
+			<artifactId>jena-fuseki-main</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>
