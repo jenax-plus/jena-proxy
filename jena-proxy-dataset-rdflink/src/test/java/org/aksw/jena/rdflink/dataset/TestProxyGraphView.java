@@ -21,7 +21,11 @@
 
 package org.aksw.jena.rdflink.dataset;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -57,7 +61,7 @@ import org.apache.jena.sparql.util.Context;
 import org.apache.jena.util.iterator.ExtendedIterator;
 import org.junit.jupiter.api.Test;
 
-class TestProxyGraphView {
+public class TestProxyGraphView {
     private static final Node GRAPH = NodeFactory.createURI("urn:remote:graph");
     private static final String PREFIX = "PREFIX : <urn:> ";
 

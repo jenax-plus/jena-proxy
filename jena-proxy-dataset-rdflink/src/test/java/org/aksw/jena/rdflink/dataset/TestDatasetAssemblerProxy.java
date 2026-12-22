@@ -21,24 +21,38 @@
 
 package org.aksw.jena.rdflink.dataset;
 
-import static org.junit.jupiter.api.Assertions.*;
-import java.util.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+
 import org.aksw.jena.proxy.algebra.udg.TransformUnionDefaultGraph;
 import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.graph.*;
-import org.apache.jena.query.*;
+import org.apache.jena.graph.Graph;
+import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.query.ARQ;
+import org.apache.jena.query.DatasetFactory;
+import org.apache.jena.query.Query;
+import org.apache.jena.query.QueryFactory;
 import org.apache.jena.rdf.model.Model;
-import org.apache.jena.rdflink.RDFLinkHTTP;
-import org.apache.jena.riot.*;
+import org.apache.jena.riot.Lang;
+import org.apache.jena.riot.RDFParser;
 import org.apache.jena.sparql.algebra.Algebra;
-import org.apache.jena.sparql.core.*;
-import org.apache.jena.sparql.engine.binding.*;
+import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.sparql.core.DatasetGraphMapLink;
+import org.apache.jena.sparql.core.Var;
+import org.apache.jena.sparql.engine.binding.Binding;
+import org.apache.jena.sparql.engine.binding.BindingFactory;
 import org.apache.jena.sparql.exec.QueryExec;
-import org.apache.jena.sparql.util.*;
+import org.apache.jena.sparql.util.Context;
 import org.junit.jupiter.api.Test;
 
 /** Assembler/engine integration only; standalone UDG semantics have their own test class. */
-class TestDatasetAssemblerProxy {
+public class TestDatasetAssemblerProxy {
     private static final String PREFIX = "PREFIX : <urn:> ";
     private static Model specification(String options) {
         return RDFParser.fromString("""

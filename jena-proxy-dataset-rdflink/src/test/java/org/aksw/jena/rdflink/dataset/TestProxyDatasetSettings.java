@@ -21,13 +21,18 @@
 
 package org.aksw.jena.rdflink.dataset;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.apache.jena.sparql.core.*;
-import org.apache.jena.sparql.util.*;
-import org.junit.jupiter.api.*;
+import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.sparql.util.Context;
+import org.apache.jena.sparql.util.Symbol;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
-class TestProxyDatasetSettings {
+public class TestProxyDatasetSettings {
     private static final Symbol STANDARD = Symbol.create("http://jena.apache.org/TDB#unionDefaultGraph");
     private static final Symbol LEGACY = Symbol.create("https://w3id.org/aksw/jena/dataset#unionDefaultGraph");
 

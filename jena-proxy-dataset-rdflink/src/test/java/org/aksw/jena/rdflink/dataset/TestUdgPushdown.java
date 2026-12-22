@@ -21,24 +21,51 @@
 
 package org.aksw.jena.rdflink.dataset;
 
-import static org.junit.jupiter.api.Assertions.*;
-import java.lang.reflect.*;
-import java.util.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import org.aksw.jena.proxy.algebra.udg.TransformUnionDefaultGraph;
 import org.aksw.jena.sparql.core.remote.DsgSparqlExecutor;
 import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.graph.*;
-import org.apache.jena.query.*;
-import org.apache.jena.rdflink.*;
-import org.apache.jena.riot.*;
-import org.apache.jena.sparql.core.*;
-import org.apache.jena.sparql.engine.binding.*;
+import org.apache.jena.graph.Graph;
+import org.apache.jena.graph.GraphMemFactory;
+import org.apache.jena.graph.Node;
+import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.graph.Triple;
+import org.apache.jena.query.ARQ;
+import org.apache.jena.query.Query;
+import org.apache.jena.rdflink.RDFLink;
+import org.apache.jena.rdflink.RDFLinkHTTP;
+import org.apache.jena.riot.Lang;
+import org.apache.jena.riot.RDFParser;
+import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.sparql.core.DatasetGraphWrapper;
+import org.apache.jena.sparql.core.Quad;
+import org.apache.jena.sparql.core.Var;
+import org.apache.jena.sparql.engine.binding.Binding;
+import org.apache.jena.sparql.engine.binding.BindingFactory;
 import org.apache.jena.sparql.exec.QueryExec;
+import org.apache.jena.sparql.syntax.ElementSubQuery;
+import org.apache.jena.sparql.syntax.ElementVisitorBase;
+import org.apache.jena.sparql.syntax.ElementWalker;
 import org.apache.jena.sparql.util.Context;
-import org.apache.jena.sparql.syntax.*;
 import org.junit.jupiter.api.Test;
 
-class TestUdgPushdown {
+public class TestUdgPushdown {
     private static final String PREFIX="PREFIX : <urn:> ";
     private static final String DATA="""
         PREFIX : <urn:>
