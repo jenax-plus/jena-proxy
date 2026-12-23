@@ -1,5 +1,6 @@
 package org.aksw.jena.rdflink.dataset.load;
 
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.stream.Stream;
 
@@ -36,6 +37,40 @@ public class DatasetGraphOverIterator extends DatasetGraphQuads {
         this.it = it;
     }
 
+    /**
+     * TriG visits the default graph and named graphs separately. The inactive
+     * view must be empty without advancing the shared, single-use iterator.
+     * A link that calls find() directly sees the original quads in every mode.
+     */
+    static DatasetGraph forLoad(Iterator<Quad> quads, LoadStream.Kind kind) {
+        return switch (kind) {
+            case DEFAULT -> new DatasetGraphOverIterator(quads) {
+                @Override
+                public Iterator<Quad> findNG(Node g, Node s, Node p, Node o) {
+                    return Collections.emptyIterator();
+                }
+            };
+            case NAMED -> new DatasetGraphOverIterator(quads) {
+                @Override
+                public Graph getDefaultGraph() {
+                    return Graph.emptyGraph;
+                }
+            };
+            case MIXED -> new DatasetGraphOverIterator(quads) {
+                // Refuse split scans instead of silently consuming the other graph category.
+                @Override
+                public Graph getDefaultGraph() {
+                    throw new UnsupportedOperationException("Enable separateDefaultAndNamedGraphs for split scans");
+                }
+
+                @Override
+                public Iterator<Quad> findNG(Node g, Node s, Node p, Node o) {
+                    throw new UnsupportedOperationException("Enable separateDefaultAndNamedGraphs for split scans");
+                }
+            };
+        };
+    }
+
     @Override
     public PrefixMap prefixes() {
         return prefixMap;
@@ -52,19 +87,15 @@ public class DatasetGraphOverIterator extends DatasetGraphQuads {
 
     @Override
     public Iterator<Quad> find(Node g, Node s, Node p, Node o) {
-        Iterator<Quad> iterator = Iter.filter(iterator(), quad -> matches(quad, g, s, p, o));
-        return iterator;
+        return Iter.filter(iterator(), quad -> matches(quad, g, s, p, o));
     }
 
     @Override
     public Iterator<Quad> findNG(Node g, Node s, Node p, Node o) {
-       Iterator<Quad> iterator = Iter.filter(iterator(),
-                                             quad -> (matches(quad, g, s, p, o) && ! Quad.isDefaultGraph(g)));
-        return iterator;
+        return Iter.filter(iterator(), quad -> !quad.isDefaultGraph() && matches(quad, g, s, p, o));
     }
 
     @Override
-
     public Stream<Quad> stream(Node g, Node s, Node p, Node o) {
         return Iter.asStream(find(g, s, p, o));
     }
@@ -95,6 +126,10 @@ public class DatasetGraphOverIterator extends DatasetGraphQuads {
     }
 
     private static boolean matches(Quad quadData, Node g, Node s, Node p, Node o) {
+        // GraphView may request either Jena representation of the default graph.
+        if (Quad.isDefaultGraph(g)) {
+            return quadData.isDefaultGraph() && Match.match(quadData, Node.ANY, s, p, o);
+        }
         return Match.match(quadData, g, s, p, o);
     }
 

@@ -1,7 +1,7 @@
 package org.aksw.jena.rdflink.dataset.load;
 
 import java.util.Iterator;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 
 import org.apache.jena.atlas.json.JsonArray;
 import org.apache.jena.atlas.json.JsonObject;
@@ -20,7 +20,7 @@ public class QueryExecWrapperAsync
 {
     protected QueryExec delegate;
 
-    public QueryExecWrapperAsync(QueryExec delegate, ExecutorService executorService) {
+    public QueryExecWrapperAsync(QueryExec delegate, Executor executorService) {
         super(executorService);
         this.delegate = delegate;
     }
@@ -31,28 +31,27 @@ public class QueryExecWrapperAsync
 
     @Override
     public DatasetGraph getDataset() {
-        return submitNonExec(() -> getDelegate().getDataset());
+        return submitAndAwait(() -> getDelegate().getDataset());
     }
 
     @Override
     public Context getContext() {
-        return submitNonExec(() -> getDelegate().getContext());
+        return submitAndAwait(() -> getDelegate().getContext());
     }
 
     @Override
     public Query getQuery() {
-        return submitNonExec(() -> getDelegate().getQuery());
+        return submitAndAwait(() -> getDelegate().getQuery());
     }
 
     @Override
     public String getQueryString() {
-        return submitNonExec(() -> getDelegate().getQueryString());
+        return submitAndAwait(() -> getDelegate().getQueryString());
     }
 
     @Override
     public RowSet select() {
         return new AsyncRowSet(es, () -> getDelegate().select());
-        // return submitAndAwait(() -> new RowSetDelegate(getDelegate().select(), es));
     }
 
     @Override
@@ -60,21 +59,19 @@ public class QueryExecWrapperAsync
         return submitAndAwait(() -> getDelegate().construct(graph));
     }
 
-    int batchSize = 128;
-    int threshold = 64;
-    JsonObject POISON = new JsonObject();
-
+    private static final int BATCH_SIZE = 128;
+    private static final int THRESHOLD = 64;
 
     @Override
     public Iterator<Triple> constructTriples() {
         return new AsyncPrefetchingIterator<>(es,
-                () -> getDelegate().constructTriples(), Triple.ANY, batchSize, threshold);
+                () -> getDelegate().constructTriples(), BATCH_SIZE, THRESHOLD);
     }
 
     @Override
     public Iterator<Quad> constructQuads() {
         return new AsyncPrefetchingIterator<>(es,
-                () -> getDelegate().constructQuads(), Quad.ANY, batchSize, threshold);
+                () -> getDelegate().constructQuads(), BATCH_SIZE, THRESHOLD);
     }
 
     @Override
@@ -90,7 +87,7 @@ public class QueryExecWrapperAsync
     @Override
     public Iterator<Triple> describeTriples() {
         return new AsyncPrefetchingIterator<>(es,
-                () -> getDelegate().describeTriples(), Triple.ANY, batchSize, threshold);
+                () -> getDelegate().describeTriples(), BATCH_SIZE, THRESHOLD);
     }
 
     @Override
@@ -106,11 +103,12 @@ public class QueryExecWrapperAsync
     @Override
     public Iterator<JsonObject> execJsonItems() {
         return new AsyncPrefetchingIterator<>(es,
-                () -> getDelegate().execJsonItems(), POISON, batchSize, threshold);
+                () -> getDelegate().execJsonItems(), BATCH_SIZE, THRESHOLD);
     }
 
     @Override
     public void abort() {
+        // Cancellation must be able to interrupt a running query.
         getDelegate().abort();
     }
 
@@ -121,7 +119,6 @@ public class QueryExecWrapperAsync
 
     @Override
     public boolean isClosed() {
-        return submitNonExec(() -> getDelegate().isClosed());
-        // return submit(() -> getDelegate().isClosed());
+        return submitAndAwait(() -> getDelegate().isClosed());
     }
 }

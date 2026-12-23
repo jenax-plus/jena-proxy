@@ -1,158 +1,131 @@
 package org.aksw.jena.rdflink.dataset.load;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.function.Supplier;
 
-import org.apache.commons.lang3.exception.UncheckedInterruptedException;
 import org.apache.jena.atlas.iterator.Iter;
-import org.apache.jena.atlas.iterator.IteratorSlotted;
+import org.apache.jena.atlas.iterator.IteratorCloseable;
 
-public class AsyncPrefetchingIterator<T, I extends Iterator<T>> extends IteratorSlotted<T> {
-    private final ExecutorService executor;
-
+/**
+ * One batch being consumed and at most one future batch. Each refill returns
+ * control to the transaction worker even if the caller stops reading.
+ */
+public class AsyncPrefetchingIterator<T, I extends Iterator<T>> implements IteratorCloseable<T> {
+    private final WorkerThreadBase worker;
     private final Supplier<I> iteratorSupplier;
-    private I iterator;
-
-    private final BlockingQueue<T> queue;
-    private final T poison;
-
-    // private final int batchSize;
+    private final int batchSize;
     private final int threshold;
 
-    private final FillUpTask fillUpTask = new FillUpTask();
+    private I iterator; // worker only
+    private List<T> batch = List.of();
+    private int index;
+    private Future<List<T>> pending;
+    private boolean exhausted;
+    private boolean closed;
+    private long position;
 
-    private Future<?> pendingFillUp = CompletableFuture.completedFuture(null);
-
-    public AsyncPrefetchingIterator(ExecutorService executor, Supplier<I> iteratorSupplier,
-            T poison,
-            int batchSize, int threshold) {
-
-        if (threshold > batchSize) {
-            throw new IllegalArgumentException("threshold must not be greater than batchSize");
+    public AsyncPrefetchingIterator(Executor executor, Supplier<I> iteratorSupplier, int batchSize, int threshold) {
+        if (batchSize <= 0 || threshold < 0 || threshold > batchSize) {
+            throw new IllegalArgumentException("Expected 0 <= threshold <= batchSize and a positive batchSize");
         }
-
-        this.executor = Objects.requireNonNull(executor);
+        this.worker = new WorkerThreadBase(Objects.requireNonNull(executor));
         this.iteratorSupplier = Objects.requireNonNull(iteratorSupplier);
-        this.poison = poison; Objects.requireNonNull(poison);
-        // this.batchSize = batchSize;
+        this.batchSize = batchSize;
         this.threshold = threshold;
-        this.queue = new ArrayBlockingQueue<>(batchSize);
     }
 
-    protected ExecutorService getExecutor() {
-        return executor;
+    /** Retained for callers using the original marker-based API. */
+    public AsyncPrefetchingIterator(Executor executor, Supplier<I> supplier, T poison, int batchSize, int threshold) {
+        this(executor, supplier, batchSize, threshold);
     }
 
-    private static <T> void forcePutPoison(BlockingQueue<T> queue, T poison) {
-        while (true) {
-            try {
-                queue.put(poison);
-                break;
-            } catch (InterruptedException e1) {
-                queue.clear();
-            }
-        }
-    }
-
-    class FillUpTask
-        implements Runnable
-    {
-        @Override
-        public void run() {
-            // Iterator<T> iterator = getOrCreateBackend();
-            int cap = queue.remainingCapacity();
-            for (int i = 0; i < cap; ++i) {
-                if (iterator.hasNext()) {
-                    T item = iterator.next();
-                    T detachedItem = detach(item);
-                    try {
-                        queue.put(detachedItem);
-                    } catch (InterruptedException e) {
-                        // XXX Signal abort to client?
-                        forcePutPoison(queue, poison);
-                    }
-                } else {
-                    forcePutPoison(queue, poison);
-                }
-            }
-        }
-    }
-
+    /** Detach an item from any resources tied to the backend and/or the worker thread. */
     protected T detach(T item) {
         return item;
     }
 
-//    private Object lock = new Object();
+    /** Worker only, including when reading metadata before the first refill. */
     protected I getOrCreateBackend() {
         if (iterator == null) {
-            try {
-                iterator = executor.submit(iteratorSupplier::get).get();
-            } catch (InterruptedException | ExecutionException e) {
-                throw new RuntimeException(e);
-            }
+            iterator = iteratorSupplier.get();
         }
         return iterator;
     }
-//        if (iterator == null) {
-//            synchronized (lock) {
-//                if (iterator == null) {
-//                    try {
-//                        iterator = executor.submit(iteratorSupplier::get).get();
-//
-//                        if (isFinished()) {
-//                            Iter.close(iterator);
-//                        }
-//                    } catch (InterruptedException | ExecutionException e) {
-//                        throw new RuntimeException(e);
-//                    }
-//                }
-//            }
-//        }
-//        return iterator;
 
-    @Override
-    protected T moveToNext() {
-        getOrCreateBackend();
+    protected WorkerThreadBase worker() {
+        return worker;
+    }
 
-        if (queue.size() <= threshold) {
-            // TODO Can we have a race here?
-            // if it isn't done we will get items - if it is done then the queue has items  - or?
-            if (pendingFillUp.isDone()) {
-                pendingFillUp = executor.submit(fillUpTask);
-            }
-        }
-        T result;
-        try {
-            result = queue.take();
-            if (Objects.equals(result, poison)) {
-                // Signals 'finished' to the base class - moveToNext will never be called again.
-                return null;
-            }
-        } catch (InterruptedException e) {
-            throw new UncheckedInterruptedException(e);
+    protected long position() {
+        return position;
+    }
+
+    private List<T> fetch() {
+        I it = getOrCreateBackend();
+        List<T> result = new ArrayList<>(batchSize);
+        while (result.size() < batchSize && it.hasNext()) {
+            result.add(detach(it.next()));
         }
         return result;
     }
 
     @Override
-    protected void closeIterator() {
-        pendingFillUp.cancel(true);
-
-        if (iterator != null) {
-            Iter.close(iterator);
+    public boolean hasNext() {
+        if (closed) {
+            return false;
         }
-
-        // Cancel any task - we no longer care about it.
-        // super.closeIterator();
+        if (index < batch.size()) {
+            return true;
+        }
+        if (!exhausted) {
+            batch = pending == null ? worker.submitAndAwait(this::fetch) : WorkerThreadBase.await(pending);
+            pending = null;
+            index = 0;
+            exhausted = batch.size() < batchSize;
+            if (!batch.isEmpty()) {
+                return true;
+            }
+        }
+        close();
+        return false;
     }
 
     @Override
-    protected boolean hasMore() { return true; }
+    public T next() {
+        if (!hasNext()) {
+            throw new NoSuchElementException();
+        }
+        if (!exhausted && pending == null && batch.size() - index - 1 <= threshold) {
+            pending = worker.submit(this::fetch);
+        }
+        ++position;
+        return batch.get(index++);
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        pending = null;
+        batch = List.of();
+        // Transaction completion already closed all outstanding queries.
+        if (worker.es instanceof LoadSession session && !session.isActive()) {
+            return;
+        }
+        // FIFO order puts close after any bounded refill, without interrupting
+        // the transaction worker or racing the backend iterator.
+        worker.submitAndAwait(() -> {
+            if (iterator != null) {
+                Iter.close(iterator);
+            }
+        });
+    }
 }

@@ -1,27 +1,19 @@
 package org.aksw.jena.rdflink.dataset.load;
 
-import java.util.Objects;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 
 import org.apache.jena.sparql.exec.UpdateExec;
 
-public class UpdateExecWrapperAsync
-    extends UpdateExecWrapperBase<UpdateExec>
-{
-    private ExecutorService executor;
+public class UpdateExecWrapperAsync extends UpdateExecWrapperBase<UpdateExec> {
+    private final WorkerThreadBase worker;
 
-    public UpdateExecWrapperAsync(UpdateExec delegate, ExecutorService executor) {
+    public UpdateExecWrapperAsync(UpdateExec delegate, Executor executor) {
         super(delegate);
-        this.executor = Objects.requireNonNull(executor);;
+        worker = new WorkerThreadBase(executor);
     }
 
     @Override
     public void execute() {
-        try {
-            executor.submit(() -> delegate.execute()).get();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new RuntimeException(e);
-        }
+        worker.submitAndAwait(delegate::execute);
     }
 }

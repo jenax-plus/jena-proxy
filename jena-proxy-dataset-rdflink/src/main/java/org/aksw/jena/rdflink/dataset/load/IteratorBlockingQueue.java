@@ -6,22 +6,28 @@ import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import org.apache.commons.lang3.exception.UncheckedInterruptedException;
+
+/** A single-consumer iterator. An explicit marker or a configured timeout ends the stream. */
 public class IteratorBlockingQueue<T> implements Iterator<T> {
-    private BlockingQueue<T> queue;
-    private long pollTimeout;
-    private TimeUnit pollTimeUnit;
+    private final BlockingQueue<T> queue;
+    private final T endMarker;
+    private final long timeout;
+    private final TimeUnit unit;
 
-    private boolean finished = false;
-    private T slot = null;
-    private boolean slotSet = false;
-    private T endMarker;
+    private boolean finished;
+    private T slot;
 
-    public IteratorBlockingQueue(BlockingQueue<T> queue, T endMarker, long pollTimeout, TimeUnit pollTimeUnit) {
+    /** Wait indefinitely between items, even if the producer is idle. */
+    public IteratorBlockingQueue(BlockingQueue<T> queue, T endMarker) {
+        this(queue, endMarker, -1, TimeUnit.NANOSECONDS);
+    }
+
+    public IteratorBlockingQueue(BlockingQueue<T> queue, T endMarker, long timeout, TimeUnit unit) {
         this.queue = Objects.requireNonNull(queue);
         this.endMarker = Objects.requireNonNull(endMarker);
-
-        this.pollTimeout = pollTimeout;
-        this.pollTimeUnit = pollTimeUnit;
+        this.timeout = timeout;
+        this.unit = Objects.requireNonNull(unit);
     }
 
     protected boolean abortPrematurely() {
@@ -30,42 +36,34 @@ public class IteratorBlockingQueue<T> implements Iterator<T> {
 
     @Override
     public boolean hasNext() {
-        System.out.println("HasNext called!");
-        if ( finished )
-            return false;
-        if ( slotSet )
-            return true;
-        boolean aborted = abortPrematurely();
-        if (!aborted) {
+        if (!finished && slot == null) {
             try {
-                // TODO: Polling empty queue returns null...
-                // After hitting timeout, should probably repoll abort condition.
-                slot = queue.poll(pollTimeout, pollTimeUnit);
-                slotSet = true;
+                if (!abortPrematurely()) {
+                    slot = timeout < 0 ? queue.take() : queue.poll(timeout, unit);
+                }
             } catch (InterruptedException e) {
-                aborted = true;
+                Thread.currentThread().interrupt();
+                throw new UncheckedInterruptedException(e);
+            }
+            if (slot == null || slot == endMarker) {
+                slot = null;
+                finished = true;
             }
         }
-        if ( aborted || slot == endMarker ) {
-            finished = true;
-            slot = null;
-            slotSet = false;
-            return false;
-        }
-        return true;
+        return !finished;
+    }
+
+    boolean isFinished() {
+        return finished;
     }
 
     @Override
     public T next() {
-        if ( !hasNext() )
+        if (!hasNext()) {
             throw new NoSuchElementException();
-        T item = slot;
-        slot = null;
-        slotSet = false;
-        System.out.println("Returned " + item);
-        if (item == null) {
-            System.out.println("WTF");
         }
-        return item;
+        T result = slot;
+        slot = null;
+        return result;
     }
 }
