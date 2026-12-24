@@ -103,6 +103,18 @@ dsg.getDefaultGraph().contains(...);
     ] .
 ```
 
+#### Streaming writes
+
+Set `dsg:loadViaGSP true` on `dsg:DatasetHTTP` to stream consecutive `add(Quad)`
+calls in a write transaction through `RDFLink.loadDataset`. Default and named
+graphs share one HTTP POST to `dsg:gspEndpoint` (defaults to `dsg:destination`).
+Outside a transaction, each add sends a separate POST.
+The same flag batches individual `delete(Quad)` calls in a write transaction
+into SPARQL `DELETE DATA` updates.
+
+A query or commit finishes the upload. Currently, `abort()` also finishes the
+upload and cannot undo writes already applied by the HTTP server.
+
 ### Proxy graph views and a composite dataset
 
 `ja:ViewGraph` can select a graph from a `dsg:DatasetHTTP` dataset. A query
@@ -358,6 +370,7 @@ The assembler configuration follows the [RDFLinkHTTPBuilder API](https://github.
 | `dsg:acceptDataset` | Accept header for CONSTRUCT QUAD/datasets | MIME type |
 | `dsg:acceptQuery` | Fallback Accept header for all queries | MIME type |
 | `dsg:acceptQuery` | Fallback Accept header for all queries | MIME type |
+| `dsg:loadViaGSP` | [Stream consecutive adds](#streaming-writes) to the graph store endpoint | `true` or `false` (default) |
 | `dsg:quadsFormat` | Output format for quads | Language name (e.g., `trig`, `n-quads`) or MIME type |
 | `dsg:triplesFormat` | Output format for triples | Language name (e.g., `turtle`, `n-triples`) or MIME type |
 | `dsg:querySendMode` | How to send SPARQL queries | `asGetWithLimitForm`, `asGetWithLimitBody`, `asGetAlways`, `asPostForm`, `asPost` |
@@ -444,6 +457,11 @@ and [algebra rules](jena-proxy-dataset-sparql/README-algebra.md) for details.
 | Union default graph | Optional query rewriting makes named graphs accessible as a virtual default graph. | Enable with `dsg:unionDefaultGraph true`; strictness and cross-graph deduplication are configurable. |
 | Execution settings | Copies the request context and preserves the configured optimizer. | No assembler opt-in required; `QueryEngineFactoryProxyGraphs.ENABLED = false` opts out. Non-empty initial bindings skip optional federation optimizations. |
 | Request scheduling | Opens and reads service streams sequentially. | Parallel requests and batched correlated execution are not yet implemented. Blocked by the service enhancer PR which adds basic infrastructure. |
+
+## Future work
+
+- Cancel an active upload on `abort()` so queued quads can be discarded before
+  the transaction worker calls the backend's `abort()`.
 
 ## Changelog
 
