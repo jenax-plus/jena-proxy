@@ -24,6 +24,9 @@ import java.util.Arrays;
 import java.util.Set;
 
 import org.aksw.jena.rdflink.dataset.DatasetGraphOverRDFLink;
+import org.aksw.jena.rdflink.dataset.load.DatasetGraphOverRDFLinkWithLoadViaGSP;
+import org.aksw.jena.rdflink.dataset.load.RDFLinkHTTPStreamingBuilder;
+import org.aksw.jena.sparql.core.remote.DsgSparqlExecutor;
 import org.apache.jena.assembler.Assembler;
 import org.apache.jena.assembler.assemblers.AssemblerGroup;
 import org.apache.jena.assembler.exceptions.AssemblerException;
@@ -147,6 +150,11 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
                 Arrays.asList(VocabAssemblerHTTP.pDestination, VocabAssemblerHTTP.pQueryEndpoint, VocabAssemblerHTTP.pUpdateEndpoint, VocabAssemblerHTTP.pGspEndpoint));
         }
 
+        boolean loadViaGSP = Boolean.TRUE.equals(getAsBoolean(root, VocabAssemblerHTTP.pLoadViaGSP));
+        if (loadViaGSP && (g == null || g.isBlank())) {
+            throw new AssemblerException(root, "loadViaGSP requires a destination or gspEndpoint");
+        }
+
         String userAgent = GraphUtils.getStringValue(root, VocabAssemblerHTTP.pUserAgent);
         if (userAgent != null) {
             if (!warningShown_userAgent) {
@@ -207,8 +215,8 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         HttpClient h = httpClient;
 
         Creator<RDFLink> linkCreator = () -> {
-            RDFLinkHTTPBuilder builder = RDFLinkHTTP.newBuilder()
-                .queryEndpoint(q)
+            RDFLinkHTTPBuilder builder = loadViaGSP ? new RDFLinkHTTPStreamingBuilder() : RDFLinkHTTP.newBuilder();
+            builder.queryEndpoint(q)
                 .updateEndpoint(u)
                 .gspEndpoint(g)
                 .httpClient(h);
@@ -254,11 +262,22 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
             if (parseCheck != null)
                 builder.parseCheckSPARQL(parseCheck);
 
-            RDFLink link = builder.build();
-            return link;
+            return builder.build();
         };
 
-        DatasetGraph dsg = DatasetGraphOverRDFLink.create(linkCreator);
+        DatasetGraph dsg;
+        if (loadViaGSP) {
+            // The streaming link traverses find() once, even for mixed graphs.
+            // Each POST is independent. HTTP provides no transaction rollback.
+            dsg = new DatasetGraphOverRDFLinkWithLoadViaGSP(DsgSparqlExecutor.DEFAULT, false, false, false) {
+                @Override
+                public RDFLink newLink() {
+                    return linkCreator.create();
+                }
+            };
+        } else {
+            dsg = DatasetGraphOverRDFLink.create(linkCreator);
+        }
         AssemblerUtils.mergeContext(root, dsg.getContext());
         return dsg;
     }

@@ -16,6 +16,8 @@ import org.apache.jena.sparql.core.Quad;
 import org.apache.jena.sparql.core.Transactional;
 import org.apache.jena.sparql.exec.QueryExec;
 import org.apache.jena.sparql.exec.UpdateExec;
+import org.apache.jena.sparql.modify.request.QuadDataAcc;
+import org.apache.jena.sparql.modify.request.UpdateDataDelete;
 import org.apache.jena.update.UpdateRequest;
 
 /**
@@ -23,6 +25,13 @@ import org.apache.jena.update.UpdateRequest;
  * By default, switching between default and named graphs drains the stream.
  * Switching between two named graphs keeps it open. Other backend operations
  * and transaction completion drain it too. Idle time never commits a transaction.
+ *
+ * <p>Deletes buffer client-side and replay as ONE DELETE DATA update at the next
+ * dispatch boundary (query, an add following a buffered delete, commit, close).
+ * Pattern deletes (deleteAny, removeGraph) stay synchronous but replay pending
+ * buffers first, preserving issue order. A failed delete flush surfaces at the
+ * boundary that triggered it and poisons the session; aborting discards
+ * unflushed buffers.</p>
  *
  * The client owns the session and its iterators. Only the session's worker
  * accesses the superclass's thread-local transaction link. Rollback depends
@@ -85,7 +94,36 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
                 : session.track(session.call(() -> super.query(query)));
     }
 
-    // Inherited delete(Quad) uses the regular synchronous SPARQL update path.
+    /**
+     * Deletes buffer inside a transaction and replay as one batched DELETE DATA at the next
+     * boundary; outside one they take the inherited synchronous round-trip path. Pattern deletes
+     * (deleteAny, removeGraph) are not bufferable and dispatch synchronously - the session gate
+     * replays pending writes before them, preserving issue order.
+     */
+    @Override
+    public void delete(Quad quad) {
+        if (!quad.isConcrete()) {
+            throw new IllegalArgumentException("Concrete quad expected.");
+        }
+        TxnSession session = sessions.get();
+        if (session == null) {
+            super.delete(quad);
+            return;
+        }
+        if (session.mode != ReadWrite.WRITE && !promote()) {
+            throw new JenaTransactionException("Cannot delete in a read transaction");
+        }
+        session.bufferDelete(quad); // client-side only - flushed at the next dispatch boundary
+    }
+
+    /** Runs on the worker thread (injected into the session): replays buffered deletes as ONE update. */
+    private void executeDeleteBatch(List<Quad> quads) {
+        UpdateDataDelete update = new UpdateDataDelete(new QuadDataAcc(quads));
+        // Qualified super call: bypasses this class's async-wrapping override, executes on the
+        // calling (worker) thread against the transaction-scoped active link.
+        super.update(new UpdateRequest(update)).execute();
+    }
+
     @Override
     protected UpdateExec update(UpdateRequest request) {
         TxnSession session = sessions.get();
@@ -108,7 +146,8 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
                 throw new JenaTransactionException("Transactions cannot be nested");
             }
             TxnSession session = new TxnSession(newExecutor(), type,
-                    data -> activeLink().orElseThrow().loadDataset(data));
+                    data -> activeLink().orElseThrow().loadDataset(data),
+                    DatasetGraphOverRDFLinkWithLoadViaGSP.this::executeDeleteBatch);
             try {
                 session.call(() -> {
                     backend.begin(type);

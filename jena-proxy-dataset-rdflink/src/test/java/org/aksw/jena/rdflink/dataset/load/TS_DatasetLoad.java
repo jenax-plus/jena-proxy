@@ -7,6 +7,8 @@ import org.junit.platform.suite.api.Suite;
 @SelectClasses({
     TestIteratorBlockingQueue.class
     , TestDatasetGraphOverRDFLinkWithLoadViaGSP.class
+    , TestRDFLinkHTTPStreaming.class
+    , TestStreamingBodyPublisher.class
 })
 
 public class TS_DatasetLoad {}

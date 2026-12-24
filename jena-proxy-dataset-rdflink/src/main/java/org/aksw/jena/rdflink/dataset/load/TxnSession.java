@@ -1,6 +1,8 @@
 package org.aksw.jena.rdflink.dataset.load;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
@@ -18,10 +20,22 @@ import org.apache.jena.sparql.exec.QueryExec;
  * Owned by one caller for the lifetime of a transaction. The session itself
  * is the executor exposed to lazy queries, so even a later refill or close
  * finishes any intervening load before it needs the worker.
+ *
+ * <p>The session coordinates two windowed write activities that share the
+ * dispatch gate: an open {@link LoadStream} and a buffer of pending deletes.
+ * Ordering invariant: every stream add predates every buffered delete, because
+ * {@link #add(Quad, LoadStream.Kind)} flushes pending deletes before touching
+ * the stream. Draining (finish load, then flush deletes) therefore always
+ * replays writes in issue order.</p>
  */
 final class TxnSession implements Executor {
+    /** Deletes buffer client-side up to this many quads; overflow forces a synchronous barrier flush. */
+    static final int DELETE_BUFFER_CAPACITY = 1024;
+
     private final ExecutorService worker;
     private final Consumer<DatasetGraph> load;
+    private final Consumer<List<Quad>> deleteBatch;
+    private final List<Quad> pendingDeletes = new ArrayList<>();
     private final Set<QueryExec> queries = new LinkedHashSet<>();
     private LoadStream stream;
     private boolean failed;
@@ -29,11 +43,13 @@ final class TxnSession implements Executor {
     final TxnType type;
     ReadWrite mode;
 
-    TxnSession(ExecutorService worker, TxnType type, Consumer<DatasetGraph> load) {
+    TxnSession(ExecutorService worker, TxnType type, Consumer<DatasetGraph> load,
+            Consumer<List<Quad>> deleteBatch) {
         this.worker = worker;
         this.type = type;
         this.mode = TxnType.initial(type);
         this.load = load;
+        this.deleteBatch = deleteBatch;
     }
 
     boolean isActive() {
@@ -45,12 +61,16 @@ final class TxnSession implements Executor {
             throw new JenaTransactionException("Transaction is no longer active");
         }
         if (failed) {
-            throw new JenaTransactionException("Load failed, transaction must be aborted");
+            throw new JenaTransactionException("A transactional write failed - the transaction must be aborted");
         }
     }
 
     void add(Quad quad, LoadStream.Kind kind) {
         checkActive();
+        if (!pendingDeletes.isEmpty()) {
+            // Ordering barrier: deletes issued before this add must be replayed first.
+            drainPendingWrites();
+        }
         if (stream != null && stream.kind != kind) {
             finishLoad();
         }
@@ -59,6 +79,45 @@ final class TxnSession implements Executor {
         }
         try {
             stream.add(quad);
+        } catch (RuntimeException | Error e) {
+            failed = true;
+            throw e;
+        }
+    }
+
+    /** Buffers a delete client-side. Overflow flushes synchronously as a backpressure barrier. */
+    void bufferDelete(Quad quad) {
+        checkActive();
+        if (pendingDeletes.size() >= DELETE_BUFFER_CAPACITY) {
+            drainPendingWrites();
+        }
+        pendingDeletes.add(quad);
+    }
+
+    /**
+     * Replays all pending writes in issue order: the load stream first (its adds are always
+     * older than the buffered deletes), then one batched delete update. Failures latch and
+     * propagate to the caller - at the boundary that triggered this drain.
+     */
+    private void drainPendingWrites() {
+        finishLoad();
+        flushDeletes();
+    }
+
+    private void flushDeletes() {
+        if (pendingDeletes.isEmpty()) {
+            return;
+        }
+        List<Quad> batch = new ArrayList<>(pendingDeletes);
+        pendingDeletes.clear();
+        try {
+            // Dispatch straight to the worker - NOT via execute(): the gate would recurse
+            // into this same flush. finishLoad() above guarantees the worker is free, so no
+            // ordering or deadlock hazard; the delete runs with link affinity on the worker.
+            WorkerThreadBase.submitAndAwait(worker, () -> {
+                deleteBatch.accept(batch);
+                return null;
+            });
         } catch (RuntimeException | Error e) {
             failed = true;
             throw e;
@@ -84,7 +143,7 @@ final class TxnSession implements Executor {
     @Override
     public void execute(Runnable task) {
         checkActive();
-        finishLoad();
+        drainPendingWrites();
         worker.execute(task);
     }
 
@@ -136,6 +195,10 @@ final class TxnSession implements Executor {
 
     // Abort and end must reach the backend even when streaming failed.
     void cleanup(Runnable action) {
+        // Unflushed deletes are discarded, not replayed: the rollback covers everything
+        // already applied through the stream, so flushing into a doomed transaction would
+        // be wasted work. There is no resident worker task for deletes to synchronize with.
+        pendingDeletes.clear();
         try {
             finishLoad();
         } finally {

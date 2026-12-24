@@ -538,4 +538,191 @@ public class TestDatasetGraphOverRDFLinkWithLoadViaGSP {
             server.stop();
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Buffered (streaming) deletes.
+    //
+    // Contract: delete(Quad) inside a transaction buffers client-side; the batch is
+    // replayed as ONE DELETE DATA update at the next dispatch boundary (query, add
+    // after a buffered delete, commit, close). Ordering invariant: all stream adds
+    // predate all buffered deletes, so drain-then-flush replays in issue order.
+    // A failed flush surfaces at the triggering boundary and poisons the session.
+    // Abort discards unflushed buffers (rollback covers everything already applied).
+    // ---------------------------------------------------------------------
+
+    /** Proxy counting update round-trips: one RDFLink.newUpdate() per executed UPDATE request. */
+    private static DatasetGraphOverRDFLinkWithLoadViaGSP newCountingFrontend(DatasetGraph backend,
+            AtomicInteger updateRequests) {
+        return new DatasetGraphOverRDFLinkWithLoadViaGSP(new DsgSparqlExecutorImpl(), true, true) {
+            @Override
+            public RDFLink newLink() {
+                Thread owner = Thread.currentThread();
+                RDFLink link = RDFLink.connect(backend);
+                return (RDFLink) Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] { RDFLink.class },
+                        (proxy, method, args) -> {
+                            assertEquals(owner, Thread.currentThread(), method.getName());
+                            if ("newUpdate".equals(method.getName())) {
+                                updateRequests.incrementAndGet();
+                            }
+                            try {
+                                return method.invoke(link, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+    }
+
+    private static void seed(DatasetGraph backend, int... indices) {
+        for (int i : indices) {
+            Txn.executeWrite(backend, () -> backend.add(quad(i)));
+        }
+    }
+
+    /** Commit sends all buffered deletes in a single DELETE DATA request. */
+    @Test
+    public void deleteBatchReachesBackendAsSingleUpdate() {
+        DatasetGraph backend = newBackend();
+        seed(backend, 0, 1, 2, 3, 4);
+        AtomicInteger updateRequests = new AtomicInteger();
+        var frontend = newCountingFrontend(backend, updateRequests);
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            for (int i = 0; i < 5; ++i) {
+                frontend.delete(quad(i)); // buffered - no worker contact expected yet
+            }
+            assertEquals(0, updateRequests.get(), "buffered deletes must not hit the backend per call");
+            auto.commit();
+        }
+        assertEquals(1, updateRequests.get(), "the batch must flush as a single UPDATE request");
+        for (int i = 0; i < 5; ++i) {
+            assertFalse(contains(backend, triple(i)), "deleted quad is still present: " + triple(i));
+        }
+    }
+
+    /** Ordering barrier: delete-then-add of the SAME quad must end with the quad present. */
+    @Test
+    public void orderingDeleteThenAddSameQuadReinserts() {
+        DatasetGraph backend = newBackend();
+        seed(backend, 0);
+        var frontend = newFrontend(backend);
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.delete(quad(0)); // buffered
+            frontend.add(quad(0));    // must flush the delete FIRST, then stream the re-insert
+            auto.commit();
+        }
+        assertTrue(contains(backend, triple(0)), "re-inserted quad vanished - deletes replayed after adds");
+    }
+
+    /** Read-your-deletes: a buffered delete plus an open add stream must be visible to adapter reads. */
+    @Test
+    public void deleteAfterAddWithinTransactionHidesQuad() {
+        var frontend = newFrontend(DatasetGraphFactory.createTxnMem());
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.add(quad(0));   // opens the load stream
+            frontend.delete(quad(0)); // buffers alongside the open stream
+            assertFalse(frontend.contains(quad(0)),
+                "adapter read must replay pending writes (drain stream, then flush deletes)");
+        }
+    }
+
+    /** Abort discards buffered deletes: nothing was dispatched, and rollback covers applied writes. */
+    @Test
+    public void bufferedDeletesDiscardedOnAbort() {
+        DatasetGraph backend = newBackend();
+        seed(backend, 0);
+        var frontend = newFrontend(backend);
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.delete(quad(0)); // buffered - never dispatched before close() aborts
+        }
+        assertTrue(contains(backend, triple(0)), "aborted transaction must not have deleted anything");
+
+        // The frontend stays usable: a committed delete afterwards works.
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.delete(quad(0));
+            auto.commit();
+        }
+        assertFalse(contains(backend, triple(0)));
+    }
+
+    /**
+     * The delete is buffered. Commit reports the injected update failure,
+     * and the session rejects subsequent writes.
+     */
+    @Test
+    public void deleteFailureSurfacesAtBoundaryNotAtDeleteCall() {
+        DatasetGraph backend = newBackend();
+        seed(backend, 0);
+        var frontend = new DatasetGraphOverRDFLinkWithLoadViaGSP(new DsgSparqlExecutorImpl(), true, true) {
+            @Override
+            public RDFLink newLink() {
+                Thread owner = Thread.currentThread();
+                RDFLink link = RDFLink.connect(backend);
+                return (RDFLink) Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] { RDFLink.class },
+                        (proxy, method, args) -> {
+                            assertEquals(owner, Thread.currentThread(), method.getName());
+                            if ("newUpdate".equals(method.getName())) {
+                                throw new IllegalStateException("injected-update-failure");
+                            }
+                            try {
+                                return method.invoke(link, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.delete(quad(0)); // must NOT throw - the delete is buffered
+            assertThrows(IllegalStateException.class, auto::commit,
+                "the flush failure must surface at the boundary that triggers it");
+            // Session poisoned while the transaction is still open: further writes are rejected.
+            assertThrows(JenaTransactionException.class, () -> frontend.add(quad(1)));
+        }
+        assertTrue(contains(backend, triple(0)), "failed delete batch must not have removed anything");
+    }
+
+    /** Pattern deletes stay synchronous but must replay pending buffers first (they were issued earlier). */
+    @Test
+    public void patternDeleteFlushesPendingWritesFirst() {
+        DatasetGraph backend = newBackend();
+        seed(backend, 0);
+        var frontend = newFrontend(backend);
+
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            frontend.delete(quad(0)); // buffered
+            frontend.add(namedQuad("g", 1));
+            Triple target = triple(1);
+            frontend.deleteAny(NodeFactory.createURI("http://example/g"),
+                    target.getSubject(), target.getPredicate(), target.getObject());
+            auto.commit();
+        }
+        assertFalse(contains(backend, triple(0)), "buffered delete must have been replayed before the pattern delete");
+        assertFalse(contains(backend, triple(1)), "pattern delete missed its target");
+    }
+
+    /** Overflow flushes the full buffer once. Commit sends the remaining deletes in a second request. */
+    @Test
+    public void bufferOverflowFlushesWithoutHanging() {
+        DatasetGraph backend = newBackend();
+        AtomicInteger updateRequests = new AtomicInteger();
+        var frontend = newCountingFrontend(backend, updateRequests);
+
+        int n = TxnSession.DELETE_BUFFER_CAPACITY + 5;
+        try (AutoTxn auto = Txn.autoTxn(frontend, ReadWrite.WRITE)) {
+            for (int i = 0; i < n; ++i) {
+                frontend.delete(quad(i)); // deleting absent quads: valid no-ops, keeps the test focused on batching
+            }
+            auto.commit();
+        }
+        assertEquals(2, updateRequests.get(),
+            "expected exactly one overflow barrier flush plus the final commit flush");
+    }
 }

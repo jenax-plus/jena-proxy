@@ -80,6 +80,9 @@ public class VocabAssemblerHTTP
     /** Property for SPARQL graph store protocol endpoint. */
     public static final Property pGspEndpoint        = Vocab.property(NS, "gspEndpoint");
 
+    /** Opt in to streaming consecutive adds via RDFLink.loadDataset (default false). */
+    public static final Property pLoadViaGSP         = Vocab.property(NS, "loadViaGSP");
+
     // Accept headers for different query types
     /** Property for Accept header on SELECT queries. */
     public static final Property pAcceptSelectQuery  = Vocab.property(NS, "acceptSelectQuery");
