@@ -24,7 +24,8 @@ import org.apache.jena.update.UpdateRequest;
  * Consecutive adds in a transaction feed a bounded RDFLink.loadDataset stream.
  * By default, switching between default and named graphs drains the stream.
  * Switching between two named graphs keeps it open. Other backend operations
- * and transaction completion drain it too. Idle time never commits a transaction.
+ * and commit drain it too. Abort cancels the active load before invoking
+ * backend abort on the same worker. Idle time never commits a transaction.
  *
  * <p>Deletes buffer client-side and replay as ONE DELETE DATA update at the next
  * dispatch boundary (query, an add following a buffered delete, commit, close).
@@ -35,7 +36,8 @@ import org.apache.jena.update.UpdateRequest;
  *
  * The client owns the session and its iterators. Only the session's worker
  * accesses the superclass's thread-local transaction link. Rollback depends
- * on the capabilities of that link.
+ * on the capabilities of that link. An interrupted HTTP upload can still
+ * leave a valid prefix committed remotely. Earlier POSTs are unaffected.
  */
 public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraphOverRDFLink {
     private final boolean separateDefaultAndNamedGraphs;
@@ -182,7 +184,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
         @Override
         public void abort() {
             if (isInTransaction()) {
-                requireSession().cleanup(backend::abort);
+                requireSession().abort(backend::abort);
             }
         }
 

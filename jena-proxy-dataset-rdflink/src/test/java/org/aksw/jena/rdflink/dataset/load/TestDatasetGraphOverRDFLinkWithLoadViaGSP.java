@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -272,6 +273,51 @@ public class TestDatasetGraphOverRDFLinkWithLoadViaGSP {
             assertThrows(JenaTransactionException.class, auto::commit);
         }
         assertFalse(frontend.isInTransaction());
+    }
+
+    @Test
+    public void abortInterruptsLoadAndDiscardsFullQueueBeforeBackendAbort() throws Exception {
+        var started = new CountDownLatch(1);
+        var events = new ArrayList<String>();
+        var frontend = new DatasetGraphOverRDFLinkWithLoadViaGSP(new DsgSparqlExecutorImpl(), true, true) {
+            @Override
+            public RDFLink newLink() {
+                Thread owner = Thread.currentThread();
+                return new RDFLinkWrapperBase(RDFLink.connect(DatasetGraphFactory.createTxnMem())) {
+                    @Override public void loadDataset(DatasetGraph data) {
+                        started.countDown();
+                        try {
+                            new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException expected) {
+                            events.add("interrupted");
+                        }
+                        // Even a consumer that clears the interrupt must not read queued data or see EOF.
+                        assertThrows(CancellationException.class, () -> data.find().hasNext());
+                        events.add("load exited");
+                    }
+
+                    @Override public void abort() {
+                        assertEquals(owner, Thread.currentThread());
+                        assertFalse(Thread.currentThread().isInterrupted());
+                        getDelegate().abort();
+                        events.add("backend aborted");
+                    }
+                };
+            }
+        };
+
+        frontend.begin(ReadWrite.WRITE);
+        try {
+            for (int i = 0; i < LoadStream.CAPACITY; ++i) {
+                frontend.add(quad(i));
+            }
+            assertTrue(started.await(3, TimeUnit.SECONDS));
+            frontend.abort();
+            assertEquals(List.of("interrupted", "load exited", "backend aborted"), events);
+            assertFalse(frontend.isInTransaction());
+        } finally {
+            frontend.end();
+        }
     }
 
     @Test

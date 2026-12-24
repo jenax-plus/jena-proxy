@@ -193,16 +193,24 @@ final class TxnSession implements Executor {
         mode = null;
     }
 
-    // Abort and end must reach the backend even when streaming failed.
-    void cleanup(Runnable action) {
-        // Unflushed deletes are discarded, not replayed: the rollback covers everything
-        // already applied through the stream, so flushing into a doomed transaction would
-        // be wasted work. There is no resident worker task for deletes to synchronize with.
+    void abort(Runnable abort) {
+        // Leave an already completed load for finishLoad() to report any failure.
+        if (stream != null && stream.cancel()) {
+            stream = null;
+        }
+        cleanup(abort);
+    }
+
+    // Abort and end discard pending deletes and must reach the backend even
+    // when the load failed. Only end without an explicit abort drains an open load.
+    private void cleanup(Runnable action) {
         pendingDeletes.clear();
         try {
             finishLoad();
         } finally {
             try {
+                // A cancelled future can be done while its consumer is unwinding.
+                // Submitting to the same single worker orders cleanup after it exits.
                 WorkerThreadBase.await(worker.submit(() -> closeAndRun(action)));
             } finally {
                 mode = null;

@@ -11,15 +11,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,10 +45,12 @@ import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.sparql.core.DatasetGraphWrapper;
 import org.apache.jena.sparql.core.Quad;
 import org.apache.jena.system.AutoTxn;
 import org.apache.jena.system.Txn;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.Timeout;
 
 @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -272,6 +277,110 @@ public class TestRDFLinkHTTPStreaming {
             }
             upload.get(5, TimeUnit.SECONDS);
             assertEquals(1, reads.get());
+        }
+    }
+
+    // Leave a partial output buffer so draining can be distinguished from cancellation.
+    private static final int VALID_QUADS = 4000;
+
+    private record RemoteLoad(boolean aborted, int writes, long retained) {}
+
+    @Test
+    public void malformedUploadThroughFusekiRollsBackTruncatedStatement() throws Exception {
+        var result = malformedUploadThroughFuseki(false);
+        assertTrue(result.aborted(), result::toString);
+        assertEquals(0, result.retained());
+    }
+
+    @Test
+    public void malformedUploadThroughFusekiStopsForwardingAtStatementBoundary(TestReporter reporter) throws Exception {
+        // Jena 6.4 can interpret a disconnect between statements as EOF and
+        // commit the valid prefix. Servers that detect incomplete HTTP may abort.
+        var result = malformedUploadThroughFuseki(true);
+        reporter.publishEntry("Remote transaction at statement boundary", result.toString());
+        assertEquals(result.aborted() ? 0 : result.writes(), result.retained());
+    }
+
+    private static RemoteLoad malformedUploadThroughFuseki(boolean aligned) throws Exception {
+        var store = DatasetGraphFactory.createTxnMem();
+        Txn.executeWrite(store, () -> store.add(quad(0)));
+        var firstWrite = new CountDownLatch(1);
+        var aborted = new CompletableFuture<Boolean>();
+        var writes = new AtomicInteger();
+        var observed = new DatasetGraphWrapper(store) {
+            @Override public void add(Quad q) {
+                super.add(q);
+                writes.incrementAndGet();
+                firstWrite.countDown();
+            }
+            @Override public void abort() {
+                super.abort();
+                aborted.complete(true);
+            }
+            @Override public void commit() {
+                super.commit();
+                aborted.complete(false);
+            }
+        };
+
+        var remote = FusekiServer.create().loopback(true).port(0).add("/db", observed).build();
+        remote.start();
+        try {
+            var root = config("""
+                    jds:destination <http://localhost:%d/db/data> ;
+                    jds:loadViaGSP true ;
+                    jds:quadsFormat "N-Quads" ;
+                    jds:supportsTransactionAbort true
+                    """.formatted(remote.getPort()));
+            var proxy = DatasetFactory.assemble(root).asDatasetGraph();
+            var front = FusekiServer.create().loopback(true).port(0).add("/proxy", proxy).build();
+            front.start();
+            try {
+                var endpoint = URI.create("http://localhost:" + front.getPort() + "/proxy/data");
+                postMalformedFile(endpoint, firstWrite, aligned);
+                // The remote request can outlive the front server's error response.
+                boolean rolledBack = aborted.get(5, TimeUnit.SECONDS);
+                assertTrue(writes.get() < VALID_QUADS, "Abort drained the entire upload");
+                return Txn.calculateRead(store, () -> {
+                    assertTrue(store.contains(quad(0)), "Pre-existing data must survive rollback");
+                    return new RemoteLoad(rolledBack, writes.get(), Iter.count(store.find()) - 1);
+                });
+            } finally {
+                front.stop();
+            }
+        } finally {
+            remote.stop();
+        }
+    }
+
+    private static void postMalformedFile(URI endpoint, CountDownLatch firstWrite, boolean aligned) throws Exception {
+        var request = (HttpURLConnection)endpoint.toURL().openConnection();
+        request.setRequestMethod("POST");
+        request.setDoOutput(true);
+        request.setChunkedStreamingMode(8192);
+        request.setReadTimeout(5000);
+        request.setRequestProperty("Content-Type", "multipart/form-data; boundary=part42");
+        try {
+            try (var out = request.getOutputStream()) {
+                String header = "--part42\r\nContent-Disposition: form-data; name=\"file\"; filename=\"data.nq\"\r\n"
+                        + "Content-Type: application/n-quads\r\n\r\n";
+                out.write(header.getBytes(StandardCharsets.US_ASCII));
+                // Each N-Quads line is 64 bytes, dividing the publisher's 16 KiB
+                // buffers exactly. Extend just the first literal to shift all cuts
+                // into a term for the rollback case.
+                for (int i = 0; i < VALID_QUADS; ++i) {
+                    String value = !aligned && i == 0 ? "x".repeat(37) : "x".repeat(13);
+                    String line = "<http://ex/s" + (1000 + i) + "> <http://ex/p> \"" + value + "\" <http://ex/g> .\n";
+                    out.write(line.getBytes(StandardCharsets.US_ASCII));
+                }
+                out.flush();
+                // Force the parser error to occur after real writes in the remote transaction.
+                assertTrue(firstWrite.await(5, TimeUnit.SECONDS), "No remote write before the malformed line");
+                out.write("invalid RDF\r\n--part42--\r\n".getBytes(StandardCharsets.US_ASCII));
+            }
+            assertEquals(400, request.getResponseCode());
+        } finally {
+            request.disconnect();
         }
     }
 
