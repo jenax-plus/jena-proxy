@@ -78,6 +78,28 @@ public class TestRDFLinkHTTPStreaming {
         assertThrows(AssemblerException.class, () -> DatasetAssemblerHTTP.make(Assembler.general(), missing));
     }
 
+    private static void assertCapabilities(String options, boolean transactions, boolean abort) {
+        var root = config("jds:destination <http://localhost/data> " + options);
+        var dataset = DatasetFactory.assemble(root).asDatasetGraph();
+        assertEquals(transactions, dataset.supportsTransactions(), options);
+        assertEquals(abort, dataset.supportsTransactionAbort(), options);
+    }
+
+    @Test
+    public void transactionDefaultsFollowLoadViaGSP() {
+        assertCapabilities("", false, false);
+        assertCapabilities("; jds:loadViaGSP false", false, false);
+        assertCapabilities("; jds:loadViaGSP true", true, false);
+    }
+
+    @Test
+    public void explicitTransactionCapabilitiesOverrideDefaults() {
+        assertCapabilities("; jds:supportsTransactions true", true, false);
+        assertCapabilities("; jds:supportsTransactions true ; jds:supportsTransactionAbort true", true, true);
+        assertCapabilities("; jds:loadViaGSP true ; jds:supportsTransactions false", false, false);
+        assertCapabilities("; jds:loadViaGSP true ; jds:supportsTransactionAbort true", true, true);
+    }
+
     @Test
     public void serverReadsBodyBeforeProducerFinishes() throws Exception {
         var prefix = new CompletableFuture<String>();

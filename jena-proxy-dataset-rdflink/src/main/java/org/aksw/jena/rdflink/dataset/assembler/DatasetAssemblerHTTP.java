@@ -122,6 +122,11 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         return s.getBoolean();
     }
 
+    private static boolean getAsBoolean(Resource r, Property p, boolean dft) {
+        Boolean value = getAsBoolean(r, p);
+        return value != null ? value : dft;
+    }
+
     /**
      * Create a dataset from an assembler resource configuration.
      *
@@ -150,7 +155,9 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
                 Arrays.asList(VocabAssemblerHTTP.pDestination, VocabAssemblerHTTP.pQueryEndpoint, VocabAssemblerHTTP.pUpdateEndpoint, VocabAssemblerHTTP.pGspEndpoint));
         }
 
-        boolean loadViaGSP = Boolean.TRUE.equals(getAsBoolean(root, VocabAssemblerHTTP.pLoadViaGSP));
+        boolean loadViaGSP = getAsBoolean(root, VocabAssemblerHTTP.pLoadViaGSP, false);
+        boolean supportsTransactions = getAsBoolean(root, VocabAssemblerHTTP.pSupportsTransactions, loadViaGSP);
+        boolean supportsTransactionAbort = getAsBoolean(root, VocabAssemblerHTTP.pSupportsTransactionAbort, false);
         if (loadViaGSP && (g == null || g.isBlank())) {
             throw new AssemblerException(root, "loadViaGSP requires a destination or gspEndpoint");
         }
@@ -269,14 +276,19 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         if (loadViaGSP) {
             // The streaming link traverses find() once, even for mixed graphs.
             // Each POST is independent. HTTP provides no transaction rollback.
-            dsg = new DatasetGraphOverRDFLinkWithLoadViaGSP(DsgSparqlExecutor.DEFAULT, false, false, false) {
+            dsg = new DatasetGraphOverRDFLinkWithLoadViaGSP(DsgSparqlExecutor.DEFAULT,
+                    supportsTransactions, supportsTransactionAbort, false) {
                 @Override
                 public RDFLink newLink() {
                     return linkCreator.create();
                 }
             };
         } else {
-            dsg = DatasetGraphOverRDFLink.create(linkCreator);
+            dsg = DatasetGraphOverRDFLink.newBuilder()
+                    .linkCreator(linkCreator)
+                    .supportsTransactions(supportsTransactions)
+                    .supportsTransactionAbort(supportsTransactionAbort)
+                    .build();
         }
         AssemblerUtils.mergeContext(root, dsg.getContext());
         return dsg;

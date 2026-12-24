@@ -112,8 +112,29 @@ Outside a transaction, each add sends a separate POST.
 The same flag batches individual `delete(Quad)` calls in a write transaction
 into SPARQL `DELETE DATA` updates.
 
-A query or commit finishes the upload. Currently, `abort()` also finishes the
-upload and cannot undo writes already applied by the HTTP server.
+A query or commit finishes the upload. By default, `dsg:supportsTransactions`
+follows `dsg:loadViaGSP` and `dsg:supportsTransactionAbort` is false. You can
+override either setting independently. This example spells out the defaults
+for streaming writes.
+
+```turtle
+<#dataset> a dsg:DatasetHTTP ;
+    dsg:destination <http://localhost:3030/dataset> ;
+    dsg:loadViaGSP true ;
+    dsg:supportsTransactions true ;
+    dsg:supportsTransactionAbort false .
+```
+
+With these defaults, Fuseki 6.4 buffers a file upload to check its syntax,
+then forwards the parsed data in one transaction. If both transaction flags
+are false, Fuseki calls the adapter outside a transaction, which causes one
+POST per quad.
+
+**Partial write risk.** Setting `dsg:supportsTransactionAbort true` lets Fuseki
+stream directly into the proxy while parsing. This flag only advertises a
+capability. The HTTP adapter still finishes the pending upload on `abort()`
+and cannot roll back remote writes. A syntax error can therefore leave valid
+quads on the backend even when Fuseki returns HTTP 400.
 
 ### Proxy graph views and a composite dataset
 
@@ -371,6 +392,8 @@ The assembler configuration follows the [RDFLinkHTTPBuilder API](https://github.
 | `dsg:acceptQuery` | Fallback Accept header for all queries | MIME type |
 | `dsg:acceptQuery` | Fallback Accept header for all queries | MIME type |
 | `dsg:loadViaGSP` | [Stream consecutive adds](#streaming-writes) to the graph store endpoint | `true` or `false` (default) |
+| `dsg:supportsTransactions` | Advertise transaction boundaries to callers such as Fuseki | Boolean, defaults to `dsg:loadViaGSP` |
+| `dsg:supportsTransactionAbort` | Advertise abort support. See [partial write risk](#streaming-writes). | Boolean, defaults to `false` |
 | `dsg:quadsFormat` | Output format for quads | Language name (e.g., `trig`, `n-quads`) or MIME type |
 | `dsg:triplesFormat` | Output format for triples | Language name (e.g., `turtle`, `n-triples`) or MIME type |
 | `dsg:querySendMode` | How to send SPARQL queries | `asGetWithLimitForm`, `asGetWithLimitBody`, `asGetAlways`, `asPostForm`, `asPost` |
@@ -462,6 +485,9 @@ and [algebra rules](jena-proxy-dataset-sparql/README-algebra.md) for details.
 
 - Cancel an active upload on `abort()` so queued quads can be discarded before
   the transaction worker calls the backend's `abort()`.
+- Benchmark Graph Store Protocol uploads and SPARQL `INSERT DATA` on Jena/Fuseki,
+  QLever, Virtuoso, GraphDB, Oxigraph and Tentris. Check whether each engine starts
+  processing before the request ends, and compare peak memory and throughput.
 
 ## Changelog
 
