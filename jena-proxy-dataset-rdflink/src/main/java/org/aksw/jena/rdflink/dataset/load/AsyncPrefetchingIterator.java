@@ -117,7 +117,7 @@ public class AsyncPrefetchingIterator<T, I extends Iterator<T>> implements Itera
         pending = null;
         batch = List.of();
         // Transaction completion already closed all outstanding queries.
-        if (worker.es instanceof LoadSession session && !session.isActive()) {
+        if (worker.es instanceof TxnSession session && !session.isActive()) {
             return;
         }
         // FIFO order puts close after any bounded refill, without interrupting

@@ -19,7 +19,7 @@ import org.apache.jena.sparql.exec.QueryExec;
  * is the executor exposed to lazy queries, so even a later refill or close
  * finishes any intervening load before it needs the worker.
  */
-final class LoadSession implements Executor {
+final class TxnSession implements Executor {
     private final ExecutorService worker;
     private final Consumer<DatasetGraph> load;
     private final Set<QueryExec> queries = new LinkedHashSet<>();
@@ -29,7 +29,7 @@ final class LoadSession implements Executor {
     final TxnType type;
     ReadWrite mode;
 
-    LoadSession(ExecutorService worker, TxnType type, Consumer<DatasetGraph> load) {
+    TxnSession(ExecutorService worker, TxnType type, Consumer<DatasetGraph> load) {
         this.worker = worker;
         this.type = type;
         this.mode = TxnType.initial(type);

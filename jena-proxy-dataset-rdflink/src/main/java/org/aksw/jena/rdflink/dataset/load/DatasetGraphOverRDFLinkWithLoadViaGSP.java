@@ -30,7 +30,7 @@ import org.apache.jena.update.UpdateRequest;
  */
 public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraphOverRDFLink {
     private final boolean separateDefaultAndNamedGraphs;
-    private final ThreadLocal<LoadSession> sessions = new ThreadLocal<>();
+    private final ThreadLocal<TxnSession> sessions = new ThreadLocal<>();
     private final Transactional backend = super.getTransactional();
     private final Transactional frontend = new TransactionalOverWorker();
 
@@ -64,7 +64,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
         if (!quad.isConcrete()) {
             throw new IllegalArgumentException("Concrete quad expected.");
         }
-        LoadSession session = sessions.get();
+        TxnSession session = sessions.get();
         if (session == null) {
             // With no transaction there is no later boundary at which to flush.
             try (RDFLink link = newLink()) {
@@ -80,7 +80,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
 
     @Override
     protected QueryExec query(Query query) {
-        LoadSession session = sessions.get();
+        TxnSession session = sessions.get();
         return session == null ? super.query(query)
                 : session.track(session.call(() -> super.query(query)));
     }
@@ -88,13 +88,13 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
     // Inherited delete(Quad) uses the regular synchronous SPARQL update path.
     @Override
     protected UpdateExec update(UpdateRequest request) {
-        LoadSession session = sessions.get();
+        TxnSession session = sessions.get();
         return session == null ? super.update(request)
                 : new UpdateExecWrapperAsync(session.call(() -> super.update(request)), session);
     }
 
-    private LoadSession requireSession() {
-        LoadSession session = sessions.get();
+    private TxnSession requireSession() {
+        TxnSession session = sessions.get();
         if (session == null || session.mode == null) {
             throw new JenaTransactionException("Not in a transaction");
         }
@@ -107,7 +107,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
             if (sessions.get() != null) {
                 throw new JenaTransactionException("Transactions cannot be nested");
             }
-            LoadSession session = new LoadSession(newExecutor(), type,
+            TxnSession session = new TxnSession(newExecutor(), type,
                     data -> activeLink().orElseThrow().loadDataset(data));
             try {
                 session.call(() -> {
@@ -127,7 +127,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
 
         @Override
         public boolean promote(Promote mode) {
-            LoadSession session = requireSession();
+            TxnSession session = requireSession();
             boolean promoted = session.call(() -> backend.promote(mode));
             if (promoted) {
                 session.mode = ReadWrite.WRITE;
@@ -149,7 +149,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
 
         @Override
         public void end() {
-            LoadSession session = sessions.get();
+            TxnSession session = sessions.get();
             if (session != null) {
                 try {
                     session.end(() -> {
@@ -172,7 +172,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
 
         @Override
         public ReadWrite transactionMode() {
-            LoadSession session = sessions.get();
+            TxnSession session = sessions.get();
             return session == null ? null : session.mode;
         }
 
