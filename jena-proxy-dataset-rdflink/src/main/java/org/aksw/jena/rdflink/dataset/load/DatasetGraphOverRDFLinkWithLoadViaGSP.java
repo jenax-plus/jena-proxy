@@ -1,5 +1,7 @@
 package org.aksw.jena.rdflink.dataset.load;
 
+import static org.aksw.jena.sparql.core.remote.DsgQuads.requireConcreteQuad;
+
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -72,9 +74,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
 
     @Override
     public void add(Quad quad) {
-        if (!quad.isConcrete()) {
-            throw new IllegalArgumentException("Concrete quad expected.");
-        }
+        requireConcreteQuad(quad);
         TxnSession session = sessions.get();
         if (session == null) {
             // With no transaction there is no later boundary at which to flush.
@@ -104,9 +104,7 @@ public abstract class DatasetGraphOverRDFLinkWithLoadViaGSP extends DatasetGraph
      */
     @Override
     public void delete(Quad quad) {
-        if (!quad.isConcrete()) {
-            throw new IllegalArgumentException("Concrete quad expected.");
-        }
+        requireConcreteQuad(quad);
         TxnSession session = sessions.get();
         if (session == null) {
             super.delete(quad);
