@@ -6,7 +6,6 @@ import java.util.function.Supplier;
 
 import org.apache.jena.sparql.core.Var;
 import org.apache.jena.sparql.engine.binding.Binding;
-import org.apache.jena.sparql.engine.binding.BindingFactory;
 import org.apache.jena.sparql.exec.RowSet;
 
 public class AsyncRowSet extends AsyncPrefetchingIterator<Binding, RowSet> implements RowSet {
@@ -16,7 +15,7 @@ public class AsyncRowSet extends AsyncPrefetchingIterator<Binding, RowSet> imple
 
     @Override
     protected Binding detach(Binding item) {
-        return BindingFactory.copy(item);
+        return item.detach();
     }
 
     @Override
