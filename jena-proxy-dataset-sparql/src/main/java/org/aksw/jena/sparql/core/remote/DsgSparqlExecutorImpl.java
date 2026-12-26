@@ -21,6 +21,7 @@
 
 package org.aksw.jena.sparql.core.remote;
 
+import static org.aksw.jena.sparql.core.remote.DsgQuads.requireConcreteQuad;
 import static org.aksw.jena.sparql.core.remote.DsgSparqlExecUtils.isWildcard;
 
 import java.util.List;
@@ -92,10 +93,7 @@ public class DsgSparqlExecutorImpl implements DsgSparqlExecutor {
     public void add(
             Function<UpdateRequest, ? extends UpdateExec> executor,
             PrefixMapping prefixes, Quad quad) {
-        if (!quad.isConcrete()) {
-            throw new IllegalArgumentException("Concrete quad expected.");
-        }
-        Update upd = new UpdateDataInsert(new QuadDataAcc(List.of(quad)));
+        Update upd = new UpdateDataInsert(new QuadDataAcc(List.of(requireConcreteQuad(quad))));
         UpdateExec uExec = executor.apply(new UpdateRequest(upd));
         uExec.execute();
     }
@@ -104,10 +102,7 @@ public class DsgSparqlExecutorImpl implements DsgSparqlExecutor {
     public void delete(
             Function<UpdateRequest, ? extends UpdateExec> executor, PrefixMapping prefixes,
             Quad quad) {
-        if (!quad.isConcrete()) {
-            throw new IllegalArgumentException("Concrete quad expected.");
-        }
-        Update upd = new UpdateDataDelete(new QuadDataAcc(List.of(quad)));
+        Update upd = new UpdateDataDelete(new QuadDataAcc(List.of(requireConcreteQuad(quad))));
         UpdateExec uExec = executor.apply(new UpdateRequest(upd));
         uExec.execute();
     }

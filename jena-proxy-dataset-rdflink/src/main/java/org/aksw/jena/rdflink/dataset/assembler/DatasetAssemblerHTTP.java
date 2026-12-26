@@ -24,6 +24,9 @@ import java.util.Arrays;
 import java.util.Set;
 
 import org.aksw.jena.rdflink.dataset.DatasetGraphOverRDFLink;
+import org.aksw.jena.rdflink.dataset.load.DatasetGraphOverRDFLinkWithLoadViaGSP;
+import org.aksw.jena.rdflink.dataset.load.RDFLinkHTTPStreamingBuilder;
+import org.aksw.jena.sparql.core.remote.DsgSparqlExecutor;
 import org.apache.jena.assembler.Assembler;
 import org.apache.jena.assembler.assemblers.AssemblerGroup;
 import org.apache.jena.assembler.exceptions.AssemblerException;
@@ -119,6 +122,11 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         return s.getBoolean();
     }
 
+    private static boolean getAsBoolean(Resource r, Property p, boolean dft) {
+        Boolean value = getAsBoolean(r, p);
+        return value != null ? value : dft;
+    }
+
     /**
      * Create a dataset from an assembler resource configuration.
      *
@@ -145,6 +153,13 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         if (q == null && u == null && g == null) {
             throw new AssemblerException(root, "No destination set using any of the properties: " +
                 Arrays.asList(VocabAssemblerHTTP.pDestination, VocabAssemblerHTTP.pQueryEndpoint, VocabAssemblerHTTP.pUpdateEndpoint, VocabAssemblerHTTP.pGspEndpoint));
+        }
+
+        boolean loadViaGSP = getAsBoolean(root, VocabAssemblerHTTP.pLoadViaGSP, false);
+        boolean supportsTransactions = getAsBoolean(root, VocabAssemblerHTTP.pSupportsTransactions, loadViaGSP);
+        boolean supportsTransactionAbort = getAsBoolean(root, VocabAssemblerHTTP.pSupportsTransactionAbort, false);
+        if (loadViaGSP && (g == null || g.isBlank())) {
+            throw new AssemblerException(root, "loadViaGSP requires a destination or gspEndpoint");
         }
 
         String userAgent = GraphUtils.getStringValue(root, VocabAssemblerHTTP.pUserAgent);
@@ -207,8 +222,8 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
         HttpClient h = httpClient;
 
         Creator<RDFLink> linkCreator = () -> {
-            RDFLinkHTTPBuilder builder = RDFLinkHTTP.newBuilder()
-                .queryEndpoint(q)
+            RDFLinkHTTPBuilder builder = loadViaGSP ? new RDFLinkHTTPStreamingBuilder() : RDFLinkHTTP.newBuilder();
+            builder.queryEndpoint(q)
                 .updateEndpoint(u)
                 .gspEndpoint(g)
                 .httpClient(h);
@@ -254,11 +269,27 @@ public class DatasetAssemblerHTTP extends DatasetAssembler
             if (parseCheck != null)
                 builder.parseCheckSPARQL(parseCheck);
 
-            RDFLink link = builder.build();
-            return link;
+            return builder.build();
         };
 
-        DatasetGraph dsg = DatasetGraphOverRDFLink.create(linkCreator);
+        DatasetGraph dsg;
+        if (loadViaGSP) {
+            // The streaming link traverses find() once, even for mixed graphs.
+            // Each POST is independent. HTTP provides no transaction rollback.
+            dsg = new DatasetGraphOverRDFLinkWithLoadViaGSP(DsgSparqlExecutor.DEFAULT,
+                    supportsTransactions, supportsTransactionAbort, false) {
+                @Override
+                public RDFLink newLink() {
+                    return linkCreator.create();
+                }
+            };
+        } else {
+            dsg = DatasetGraphOverRDFLink.newBuilder()
+                    .linkCreator(linkCreator)
+                    .supportsTransactions(supportsTransactions)
+                    .supportsTransactionAbort(supportsTransactionAbort)
+                    .build();
+        }
         AssemblerUtils.mergeContext(root, dsg.getContext());
         return dsg;
     }
