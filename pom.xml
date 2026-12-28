@@ -61,13 +61,13 @@
     <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
     <gitflow-maven-plugin.version>1.21.0</gitflow-maven-plugin.version>
     <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
-    <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+    <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
     <maven-deploy-plugin.version>3.2.0</maven-deploy-plugin.version>
     <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
     <maven-war-plugin.version>3.5.1</maven-war-plugin.version>
     <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
     <maven-dependency-plugin.version>3.0.2</maven-dependency-plugin.version>
-    <flatten-maven-plugin.version>1.10.1</flatten-maven-plugin.version>
+    <flatten-maven-plugin.version>1.10.2</flatten-maven-plugin.version>
     <spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
     <google-java-format.version>1.35.0</google-java-format.version>
 
